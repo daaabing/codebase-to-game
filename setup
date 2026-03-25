@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -e
+
+SKILL_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+echo "🎮 Setting up /codebase-to-game..."
+
+# ── 1. Check for Node.js ──────────────────────────────────────────────────────
+if ! command -v node &>/dev/null; then
+  echo "❌ Node.js is required. Install from https://nodejs.org"
+  exit 1
+fi
+echo "✅ Node.js $(node --version)"
+
+# ── 2. Check for Universal Ctags ─────────────────────────────────────────────
+if ! command -v ctags &>/dev/null; then
+  echo "📦 Installing Universal Ctags..."
+  if command -v brew &>/dev/null; then
+    brew install universal-ctags
+  elif command -v apt-get &>/dev/null; then
+    sudo apt-get install -y universal-ctags
+  elif command -v yum &>/dev/null; then
+    sudo yum install -y universal-ctags
+  else
+    echo "❌ Could not install ctags automatically."
+    echo "   Please install Universal Ctags: https://github.com/universal-ctags/ctags"
+    exit 1
+  fi
+fi
+# Verify it's Universal Ctags (not BSD ctags)
+if ctags --version 2>&1 | grep -qi "universal"; then
+  echo "✅ Universal Ctags $(ctags --version | head -1)"
+else
+  echo "⚠️  Warning: ctags found but may not be Universal Ctags."
+  echo "   macOS ships with BSD ctags — brew install universal-ctags to replace it."
+  echo "   Continuing anyway..."
+fi
+
+# ── 3. Install skill runner dependencies ─────────────────────────────────────
+echo "📦 Installing skill runner dependencies..."
+cd "$SKILL_DIR"
+if [ ! -f package.json ]; then
+  cat > package.json << 'EOF'
+{
+  "name": "codebase-to-game",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.55.0",
+    "express": "^4.18.2",
+    "simple-git": "^3.27.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.0.0"
+  }
+}
+EOF
+fi
+npm install --silent
+echo "✅ Skill runner dependencies installed"
+
+# ── 4. Build frontend ─────────────────────────────────────────────────────────
+echo "📦 Building frontend (Vite + React + Phaser 3)..."
+cd "$SKILL_DIR/frontend"
+npm install --silent
+npm run build
+echo "✅ Frontend built → frontend/dist/"
+
+echo ""
+echo "🎮 Setup complete! Try it:"
+echo "   /codebase-to-game https://github.com/facebook/react"
