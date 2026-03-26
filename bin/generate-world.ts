@@ -37,51 +37,56 @@ const START_PORT = 3333;
 // ── Zod Schema ────────────────────────────────────────────────────────────────
 const ZoneSchema = z.object({
   id: z.string(),
-  label: z.string(),
+  name: z.string(),
+  theme: z.enum(["forest", "dungeon", "castle", "desert", "ocean", "sky"]).default("forest"),
+  color: z.string().default("#4a5568"),
   description: z.string(),
 });
 
 const NpcSchema = z.object({
   id: z.string(),
+  name: z.string(),
+  role: z.string(),
   zone: z.string(),
-  role: z.enum(["wizard", "warrior", "merchant", "sage", "guardian", "trickster"]),
+  sprite: z.enum(["wizard", "warrior", "merchant", "sage", "guardian", "trickster"]).default("wizard"),
+  greeting: z.string(),
   dialogue: z.array(z.string()).length(3),
-  deps: z.array(z.string()).default([]),
+  quest: z.string().optional(),
 });
 
 const GhostSchema = z.object({
   id: z.string(),
-  zone: z.string(),
-  reason: z.string(),
+  name: z.string(),
+  file: z.string(),
+  lastAuthor: z.string().default("unknown"),
+  deletedAt: z.number().default(0),
+  lament: z.string(),
 });
 
 const EnemySchema = z.object({
   id: z.string(),
+  name: z.string(),
+  type: z.enum(["bug", "revert", "debt"]).default("bug"),
   zone: z.string(),
-  from_commit: z.string(),
   hp: z.number().int().min(5).max(50),
-  attack: z.number().int().min(5).max(15),
   description: z.string(),
 });
 
-const QuestStepSchema = z.object({
-  action: z.enum(["talk", "defeat", "find"]),
-  target_npc: z.string().optional(),
-  target_enemy: z.string().optional(),
-});
-
 const QuestSchema = z.object({
-  name: z.string(),
-  steps: z.array(QuestStepSchema).min(1),
+  id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  giver: z.string(),
+  steps: z.array(z.string()).min(1),
+  reward: z.string(),
 });
 
 const TimelineEntrySchema = z.object({
   sha: z.string(),
-  type: z.enum(["boss", "pr", "refactor", "milestone"]),
-  label: z.string(),
-  pr_title: z.string().nullable().default(null),
-  changed_npcs: z.array(z.string()).default([]),
-  added_ghosts: z.array(z.string()).default([]),
+  message: z.string(),
+  author: z.string().default("unknown"),
+  timestamp: z.number().default(0),
+  type: z.enum(["merge", "feature", "fix", "revert", "other"]).default("other"),
 });
 
 export const WorldSchema = z.object({
@@ -154,7 +159,7 @@ interface GitSignals {
   ghostNames: string[];
   bossCommit: { sha: string; message: string } | null;
   enemyCommits: Array<{ sha: string; message: string }>;
-  timeline: Array<{ sha: string; message: string; type: "boss" | "pr" | "refactor" | "milestone" }>;
+  timeline: Array<{ sha: string; message: string; type: "merge" | "feature" | "fix" | "revert" | "other" }>;
   readmeSections: string[];
 }
 
@@ -326,10 +331,10 @@ async function parseRepo(repoDir: string): Promise<GitSignals> {
 
   // ── Timeline: merges + PR references ─────────────────────────────────────
   console.log("  🌀 Reading timeline fractures...");
-  const timelineMap = new Map<string, { sha: string; message: string; type: "boss" | "pr" | "refactor" | "milestone" }>();
+  const timelineMap = new Map<string, { sha: string; message: string; type: "merge" | "feature" | "fix" | "revert" | "other" }>();
 
   if (bossCommit) {
-    timelineMap.set(bossCommit.sha, { ...bossCommit, type: "boss" });
+    timelineMap.set(bossCommit.sha, { ...bossCommit, type: "revert" });
   }
 
   try {
@@ -341,7 +346,7 @@ async function parseRepo(repoDir: string): Promise<GitSignals> {
     for (const line of mergeLog.trim().split("\n").filter(Boolean)) {
       const [sha, ...rest] = line.split(" ");
       if (!timelineMap.has(sha)) {
-        timelineMap.set(sha, { sha, message: rest.join(" "), type: "pr" });
+        timelineMap.set(sha, { sha, message: rest.join(" "), type: "merge" });
       }
     }
   } catch {
@@ -357,7 +362,7 @@ async function parseRepo(repoDir: string): Promise<GitSignals> {
     for (const line of prLog.trim().split("\n").filter(Boolean)) {
       const [sha, ...rest] = line.split(" ");
       if (!timelineMap.has(sha)) {
-        timelineMap.set(sha, { sha, message: rest.join(" "), type: "pr" });
+        timelineMap.set(sha, { sha, message: rest.join(" "), type: "merge" });
       }
     }
   } catch {
@@ -431,33 +436,74 @@ function buildPrompt(repoName: string, signals: GitSignals): string {
     {
       title: "string — mythic name like 'React — The Living World'",
       map: {
-        zones: [{ id: "string", label: "string (poetic zone name)", description: "string" }],
+        zones: [
+          {
+            id: "string (slug, no spaces)",
+            name: "string (poetic zone name, e.g. 'The Oracle's Chamber')",
+            theme: "forest|dungeon|castle|desert|ocean|sky",
+            color: "string (hex color, e.g. '#2d4a3e')",
+            description: "string",
+          },
+        ],
         width: 20,
         height: 16,
         layout: "auto",
       },
       npcs: [
         {
-          id: "string (file basename)",
+          id: "string (file basename slug)",
+          name: "string (fantasy name derived from file, e.g. 'The AuthGuardian')",
+          role: "string (short role description, e.g. 'Keeper of Sessions')",
           zone: "string (must match a zone id)",
-          role: "wizard|warrior|merchant|sage|guardian|trickster",
-          dialogue: ["what I do in plain English", "who I depend on (names other NPCs)", "one git fact — last touched X days ago by Y"],
-          deps: ["string (other NPC ids)"],
+          sprite: "wizard|warrior|merchant|sage|guardian|trickster",
+          greeting: "string (one-line greeting when player approaches)",
+          dialogue: [
+            "what I do in plain English — no jargon",
+            "who I work with (name other NPCs or modules I depend on)",
+            "one git fact — last touched N days ago by author",
+          ],
+          quest: "string (optional quest id this NPC gives)",
         },
       ],
-      ghosts: [{ id: "string (deleted file name)", zone: "string", reason: "string (why it died)" }],
+      ghosts: [
+        {
+          id: "string (deleted file basename slug)",
+          name: "string (name of the deleted file)",
+          file: "string (original file path)",
+          lastAuthor: "string (last git author, or 'unknown')",
+          deletedAt: "number (unix timestamp, or 0 if unknown)",
+          lament: "string (one dramatic sentence about why it was deleted)",
+        },
+      ],
       enemies: [
         {
-          id: "string (bug name)",
-          zone: "string",
-          from_commit: "string (sha)",
+          id: "string (bug slug)",
+          name: "string (dramatic enemy name, e.g. 'The NullPointer Wraith')",
+          type: "bug|revert|debt",
+          zone: "string (must match a zone id)",
           hp: "number 5-50",
-          attack: "number 5-15",
-          description: "string",
+          description: "string (one sentence from the commit message)",
         },
       ],
-      quests: [{ name: "string", steps: [{ action: "talk|defeat|find", target_npc: "string?", target_enemy: "string?" }] }],
-      timeline: [{ sha: "string", type: "boss|pr|refactor|milestone", label: "string", pr_title: "string|null", changed_npcs: [], added_ghosts: [] }],
+      quests: [
+        {
+          id: "string (slug)",
+          title: "string (quest title)",
+          description: "string (one sentence describing the quest)",
+          giver: "string (NPC id who gives this quest)",
+          steps: ["string (step 1 instruction)", "string (step 2 instruction)"],
+          reward: "string (what the player earns)",
+        },
+      ],
+      timeline: [
+        {
+          sha: "string (commit sha)",
+          message: "string (dramatic retelling of the commit message)",
+          author: "string (git author name, or 'unknown')",
+          timestamp: "number (unix timestamp, or 0 if unknown)",
+          type: "merge|feature|fix|revert|other",
+        },
+      ],
     },
     null,
     2
@@ -491,21 +537,21 @@ OUTPUT REQUIREMENTS:
 ${schema}
 
 RULES:
-- Create 2-4 zones from the README sections or top-level directory names. Make the names poetic (e.g., "hooks" → "The Oracle's Chamber", "utils" → "The Marketplace of Tools")
-- Create one NPC per file in the top files list (use the file basename as NPC id)
-- Each NPC gets exactly 3 dialogue lines:
+- Create 2-4 zones from the README sections or top-level directory names. Make zone names poetic (e.g., "hooks" → "The Oracle's Chamber", "utils" → "The Marketplace of Tools"). Pick a fitting theme (forest/dungeon/castle/desert/ocean/sky) and a muted hex color for each zone.
+- Create one NPC per file in the top files list. Use the file basename as NPC id (e.g., "AuthGuard" from "AuthGuard.ts"). Give each NPC a fantasy name derived from its function (e.g., "The AuthGuardian" or "Router, Keeper of Paths").
+- Each NPC gets exactly 3 dialogue strings (NOT objects — plain strings):
     1. "I [what this module does] in plain English — no jargon"
-    2. "I work with [deps from the deps array] — we keep each other in balance"
-    3. "My secret: I was last touched [N] days ago by [author] — in a commit about [infer from name/context]"
+    2. "I work with [names of related modules] — we keep each other in balance"
+    3. "My secret: I was last touched [N] days ago by [author]"
+- Give each NPC a one-line greeting for when the player walks up to them
 - Assign each NPC to the most fitting zone
-- Infer NPC deps from the file names (files that commonly import each other)
-- Ghosts: use the deleted file names. The reason should be a mythic backstory ("deprecated in v3 — the new architecture absorbed my purpose")
-- Boss enemy: hp=50, attack=15, description from the REVERT commit message
-- Regular enemies: hp=10-30, attack=5-10, from the bug-fix commits
-- Create 2-3 quests. At least one quest should require talking to 3+ NPCs
-- Quest steps must reference real NPC ids from the npcs array or enemy ids from enemies array
-- Timeline: include the boss commit + up to 5 notable PRs/merges. Labels should be dramatic ("The Great Refactor", "The Concurrent Revolution", "PR #28839: When Everything Broke")
-- If no ghosts/enemies/timeline detected, create 1-2 plausible ones based on the repo's history and purpose
+- Ghosts: use deleted file names. Give each a dramatic lament ("I was deprecated in v3 — the new architecture absorbed my purpose")
+- Boss enemy (type=revert): hp=50, dramatic name, description from the REVERT commit message
+- Regular enemies (type=bug): hp=10-30, from the bug-fix commits
+- Create 2-3 quests. Quest steps are plain strings like "Speak with The AuthGuardian in The Core Sanctum", not objects.
+- Quest giver must be a real NPC id from the npcs array
+- Timeline: include boss commit (type=revert) + up to 5 notable merges. Messages should be dramatic retellings.
+- If no ghosts/enemies/timeline detected, invent 1-2 plausible ones based on the codebase's purpose
 
 Output ONLY the JSON object. Start with { and end with }.`;
 }
@@ -560,11 +606,18 @@ function buildFallbackWorld(repoName: string, signals: GitSignals): World {
   const npcId = signals.npcFiles[0]
     ? path.basename(signals.npcFiles[0].file, path.extname(signals.npcFiles[0].file))
     : "Codebase";
+  const npcName = `The ${npcId}`;
 
   return {
     title: `${repoName} — The Living World`,
     map: {
-      zones: [{ id: "core", label: "The Core", description: "The heart of the codebase" }],
+      zones: [{
+        id: "core",
+        name: "The Core Sanctum",
+        theme: "castle",
+        color: "#4a5568",
+        description: "The heart of the codebase",
+      }],
       width: 20,
       height: 16,
       layout: "auto",
@@ -572,26 +625,35 @@ function buildFallbackWorld(repoName: string, signals: GitSignals): World {
     npcs: [
       {
         id: npcId,
+        name: npcName,
+        role: "Guardian of the Core",
         zone: "core",
-        role: "wizard",
+        sprite: "wizard",
+        greeting: `Halt, traveler. I am ${npcName}. What brings you here?`,
         dialogue: [
           `I am the core of ${repoName}.`,
           "I have no known dependencies — I stand alone.",
           "I have been here since the beginning.",
         ],
-        deps: [],
       },
     ],
     ghosts: signals.ghostNames.slice(0, 2).map((g) => ({
-      id: g,
-      zone: "core",
-      reason: "Lost to the sands of refactoring",
+      id: g.toLowerCase().replace(/\s+/g, "-"),
+      name: g,
+      file: g,
+      lastAuthor: "unknown",
+      deletedAt: 0,
+      lament: "Lost to the sands of refactoring",
     })),
     enemies: [],
     quests: [
       {
-        name: "Explore the World",
-        steps: [{ action: "talk", target_npc: npcId }],
+        id: "explore",
+        title: "Explore the World",
+        description: `Seek out ${npcName} and learn the secrets of ${repoName}.`,
+        giver: npcId,
+        steps: [`Speak with ${npcName} in The Core Sanctum`],
+        reward: "The wisdom of the codebase",
       },
     ],
     timeline: [],
