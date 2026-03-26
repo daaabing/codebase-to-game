@@ -16,11 +16,11 @@
  *     → Express daemon (PID file) → open browser
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import { execSync, spawn } from "child_process";
 import express from "express";
 import fs from "fs";
 import net from "net";
+import os from "os";
 import path from "path";
 import { simpleGit } from "simple-git";
 import { z } from "zod";
@@ -511,33 +511,45 @@ Output ONLY the JSON object. Start with { and end with }.`;
 }
 
 async function callLlm(prompt: string, attempt: number): Promise<World> {
-  const client = new Anthropic();
-
   console.log(`  🤖 Calling Claude (attempt ${attempt})...`);
 
-  const response = await client.messages.create({
-    model: "claude-opus-4-6",
-    max_tokens: 8000,
-    thinking: { type: "adaptive" },
-    messages: [{ role: "user", content: prompt }],
-  });
+  // Write prompt to temp file to avoid shell escaping issues with large prompts
+  const tmpPrompt = path.join(os.tmpdir(), `codebase-to-game-prompt-${Date.now()}.txt`);
+  fs.writeFileSync(tmpPrompt, prompt);
 
-  // Extract text content (thinking blocks come first, then text)
-  const textBlock = response.content.find((b) => b.type === "text");
-  if (!textBlock || textBlock.type !== "text") {
-    throw new Error("No text content in LLM response");
+  let raw: string;
+  try {
+    // Use the already-authenticated claude CLI — no API key needed
+    raw = execSync(
+      `claude -p --model opus --output-format json < "${tmpPrompt}"`,
+      {
+        encoding: "utf8",
+        maxBuffer: 10 * 1024 * 1024,
+        timeout: 120_000,
+        shell: "/bin/sh",
+      }
+    ).trim();
+  } finally {
+    try { fs.unlinkSync(tmpPrompt); } catch {}
   }
 
-  const raw = textBlock.text.trim();
+  // claude -p --output-format json wraps response in { result: "...", ... }
+  let resultText: string;
+  try {
+    const envelope = JSON.parse(raw);
+    resultText = typeof envelope.result === "string" ? envelope.result : raw;
+  } catch {
+    resultText = raw;
+  }
 
   // Strip markdown code fences if present
-  const jsonStr = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+  const jsonStr = resultText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonStr);
   } catch (e) {
-    throw new Error(`Invalid JSON from LLM: ${(e as Error).message}\n\nRaw output (first 500 chars):\n${raw.slice(0, 500)}`);
+    throw new Error(`Invalid JSON from Claude: ${(e as Error).message}\n\nRaw (first 500 chars):\n${resultText.slice(0, 500)}`);
   }
 
   return WorldSchema.parse(parsed);
@@ -655,13 +667,6 @@ async function main() {
     execSync("git rev-parse --show-toplevel", { cwd: repoDir, stdio: "pipe" });
   } catch {
     console.error(`❌ Not a git repository: ${repoDir}`);
-    process.exit(1);
-  }
-
-  // Validate API key early
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error("❌ ANTHROPIC_API_KEY is not set.");
-    console.error("   Add it to your shell config or run: export ANTHROPIC_API_KEY=sk-ant-...");
     process.exit(1);
   }
 

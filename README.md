@@ -24,7 +24,7 @@ This installs Node dependencies and builds the frontend once. Takes ~30 seconds.
 
 **Requirements:**
 - Node.js 18+
-- `ANTHROPIC_API_KEY` in your environment
+- Claude Code (already authenticated — no separate API key needed)
 - Universal Ctags (optional but recommended — `brew install universal-ctags`)
 
 ---
@@ -87,7 +87,7 @@ Each NPC says exactly three things:
 
 | Layer | Tech |
 |---|---|
-| World generation | Anthropic SDK + `claude-opus-4-6` |
+| World generation | `claude -p` CLI + `claude-opus-4-6` |
 | Repo analysis | Universal Ctags + `simple-git` |
 | Schema validation | Zod |
 | Game engine | Phaser 3 |

@@ -23,10 +23,6 @@ Just run it from any git repo — no arguments needed:
 
 Run `~/.claude/skills/codebase-to-game/setup` once to install dependencies.
 
-## Environment
-
-- `ANTHROPIC_API_KEY` — required
-
 ---
 
 Run the skill by executing this bash:
@@ -35,11 +31,6 @@ Run the skill by executing this bash:
 # Validate setup
 if [ ! -f ~/.claude/skills/codebase-to-game/frontend/dist/index.html ]; then
   echo "ERROR: Frontend not built. Run: ~/.claude/skills/codebase-to-game/setup"
-  exit 1
-fi
-
-if [ -z "$ANTHROPIC_API_KEY" ]; then
-  echo "ERROR: ANTHROPIC_API_KEY is not set."
   exit 1
 fi
 
